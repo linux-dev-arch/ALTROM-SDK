@@ -5,7 +5,7 @@ OUTPUT_ARCH(arm)
 ENTRY(_start)
 
 /* Application memory region */
-APP_START = 0x00000000;
+APP_START = 0x00001000;
 APP_SIZE  = 0x002DA1FF;
 
 SECTIONS
