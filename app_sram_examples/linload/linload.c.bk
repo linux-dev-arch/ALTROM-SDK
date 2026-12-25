@@ -1,0 +1,99 @@
+#include "../../sdk/sdk.h"
+
+#define KERNEL_LOAD_ADDR 0x00270000
+
+__attribute__((naked)) static void switch_stack(void (*fn)(void), uint32_t sp)
+{
+        __asm__ volatile("mov sp, r1\n\tbx r0");
+}
+/*
+static void enable_linux_cache(void)
+{
+    cache_init();
+    CACHE_SIZE(3);
+    //cache_region(0x00002000, 0x00270000, 1);
+    cache_psram();
+    jump(KERNEL_LOAD_ADDR);
+
+}
+*/
+static void enable_linux_cache(void)
+{
+    CACHE_CON = CACHE_SIZE(3);
+    cache_inv_all();
+
+    CACHE_EN = 1;
+    MPU_RSTART(0) = 0x00002000 | MPU_CACHEABLE;
+    MPU_REND(0) = 0x00270000;
+
+    cache_inv_all();
+    CACHE_CON |= CACHE_MPEN | CACHE_MCEN;
+
+    jump(KERNEL_LOAD_ADDR);
+
+    for (;;);
+}
+
+void main(void)
+{
+    fat_dir_t dir;
+    fat_ent_t ent;
+    fat_file_t file;
+
+    fb_clear(COL_BLACK);
+    fb_flush();
+
+    if (sd_init() != 0)
+        goto error;
+
+    if (fat_mount() != FAT_OK)
+        goto error;
+
+    if (fat_opendir(&dir, "/LINUX") != FAT_OK)
+        goto error;
+
+    int found = 0;
+
+    while (fat_dir_next(&dir, &ent) == 0)
+    {
+        watchdog_feed();
+
+        if (str_equal(ent.name, "XIPIMAGE") == 0)
+        {
+            found = 1;
+            break;
+        }
+    }
+
+    if (!found)
+        goto error;
+
+    if (fat_open(&file, "/LINUX/XIPIMAGE") != FAT_OK)
+        goto error;
+
+    int size = fat_read(
+        &file,
+        (void *)KERNEL_LOAD_ADDR,
+        file.size
+    );
+
+    if (size != (int)file.size)
+        goto error;
+    watchdog_disable();
+    irq_disable();
+    GPT1_CON = 0;
+    (void)GPT_STA;
+    *(volatile uint32_t *)0xA0060020 = 0xFFFFFFFFu;
+    *(volatile uint32_t *)0xA0060024 = 0xFFFFFFFFu;
+    switch_stack(enable_linux_cache,0x00200000);
+    //cache_init();
+    //cache_region(0x00002000, 0x00270000, 1);
+    //jump(KERNEL_LOAD_ADDR);
+
+error:
+    draw_string8(5, 10, "LOAD FAILED", COL_RED, COL_BLACK, 0, 0);
+    fb_flush();
+
+    for (;;)
+        watchdog_feed();
+}
